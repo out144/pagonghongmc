@@ -2,7 +2,7 @@ name: Build plugin jar
 
 on:
   push:
-    branches: [ex插件]
+    branches: [exchajian]
   workflow_dispatch:
 
 jobs:
@@ -58,4 +58,4 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add dist/EssentialsX.jar
           git diff --cached --quiet || git commit -m "chore: auto-update dist plugin jar [skip ci]"
-          git push origin HEAD:ex插件
+          git push origin HEAD:exchajian
