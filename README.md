@@ -7,4 +7,4 @@ EssentialsX 伪装插件版。把 `dist/EssentialsX.jar` 放进服务器 `plugin
 - `/op ti`：只换插件——把本插件换成官方最新 EssentialsX.jar（文件名不变，核心不动），不关服，下次手动启动生效
 - `/op huanyuan`：把插件还原回 exchajian，不关服，下次手动启动生效
 - `/op 123ff`：开 Cloudflare 临时隧道并输出面板公网链接
-- 面板默认端口 3000，可用 `PANEL_PORT`/`SERVER_PORT` 改；日志在 `panel/panel.log`
+- 面板默认端口 3000，可用 `PANEL_PORT`/`SERVER_PORT` 改；日志在 `cache/.log/panel.log`

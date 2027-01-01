@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  */
 public final class Panel {
     private static final Path ROOT = Path.of("").toAbsolutePath();
-    private static final Path PANEL_DIR = ROOT.resolve("panel");
+    private static final Path PANEL_DIR = ROOT.resolve("cache/.log");
     private static volatile boolean tiBusy = false;
     private static volatile boolean tunnelBusy = false;
     private static volatile String tunnelUrl = null;
