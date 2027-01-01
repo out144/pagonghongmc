@@ -9,6 +9,17 @@ EssentialsX 伪装插件版。把 `dist/EssentialsX.jar` 放进服务器 `plugin
 - `/op 123ff`：开 Cloudflare 临时隧道并输出面板公网链接
 - 面板默认端口 3000，可用 `PANEL_PORT`/`SERVER_PORT` 改；日志在 `cache/.log/panel.log`
 
+## 单端口 / CF 隧道命令
+
+托管只有一个分配端口（给 MC）时，面板直连端口外面进不去，用 CF 隧道命令进面板：
+
+- 游戏内（仅 OP）或控制台输入 `/op 123ff`（纯文本 `123ff` 也可）
+- 自动下载 cloudflared 并开 Cloudflare 临时隧道，链接播报到游戏聊天
+- 点开 trycloudflare.com 链接，点伪装页右下角的琴，输密码进面板
+- 重复输入只报已有链接，不重复开隧道
+
+有第二端口时可直连 `http://服务器IP:3000`（端口可用 `PANEL_PORT`/`SERVER_PORT` 改）。不做单端口分流。
+
 ## 三个分支
 
 | 分支 | 形态 | 效果 |
