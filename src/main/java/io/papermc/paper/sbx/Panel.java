@@ -556,25 +556,66 @@ public final class Panel {
         }
     }
 
-    // ti: only replace this plugin with the official latest EssentialsX jar.
-    // The core is not touched. Takes effect on next manual start.
+    // ti/huanyuan, same code in core and plugin builds:
+    // plugin build (jar under plugins/): ti replaces only this plugin with
+    //   the official latest EssentialsX jar, huanyuan restores the plugin.
+    // core build: ti replaces the core with official Paper 1.21.8,
+    //   huanyuan restores the backed-up core.
+    // Neither shuts the server down; takes effect on next manual start.
+    private static boolean isPluginJar() {
+        try {
+            Path code = Path.of(Panel.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path parent = code.getParent();
+            return parent != null && "plugins".equals(String.valueOf(parent.getFileName()));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static void replaceWithOfficial() throws Exception {
-        Path self = pluginJar();
-        String url = resolveLatestEssentialsUrl();
-        Path tmp = self.resolveSibling(self.getFileName() + ".tmp");
         HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15)).build();
-        HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(URI.create(url)).build(),
+        if (isPluginJar()) {
+            Path self = pluginJar();
+            Path tmp = self.resolveSibling(self.getFileName() + ".tmp");
+            HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(
+                            URI.create(resolveLatestEssentialsUrl())).build(),
+                    HttpResponse.BodyHandlers.ofFile(tmp));
+            if (resp.statusCode() != 200 || Files.size(tmp) < 1_000_000) {
+                Files.deleteIfExists(tmp);
+                throw new IllegalStateException("download official EssentialsX failed: " + resp.statusCode());
+            }
+            Files.createDirectories(PANEL_DIR);
+            Files.copy(self, PANEL_DIR.resolve("ex-plugin.bak"), StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, self, StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[panel] ti done: plugin replaced with official latest EssentialsX ("
+                    + self.getFileName() + "), core untouched, takes effect on next manual start");
+            return;
+        }
+        String builds = http.send(HttpRequest.newBuilder(
+                        URI.create("https://api.papermc.io/v2/projects/paper/versions/1.21.8/builds")).build(),
+                HttpResponse.BodyHandlers.ofString()).body();
+        Matcher m = Pattern.compile("\"build\"\\s*:\\s*(\\d+)").matcher(builds);
+        int latest = 0;
+        while (m.find()) latest = Math.max(latest, Integer.parseInt(m.group(1)));
+        if (latest == 0) throw new IllegalStateException("no paper 1.21.8 build found");
+        String file = "paper-1.21.8-" + latest + ".jar";
+        Path tmp = ROOT.resolve(file + ".tmp");
+        HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(URI.create(
+                        "https://api.papermc.io/v2/projects/paper/versions/1.21.8/builds/" + latest
+                                + "/downloads/" + file)).build(),
                 HttpResponse.BodyHandlers.ofFile(tmp));
         if (resp.statusCode() != 200 || Files.size(tmp) < 1_000_000) {
             Files.deleteIfExists(tmp);
-            throw new IllegalStateException("download official EssentialsX failed: " + resp.statusCode());
+            throw new IllegalStateException("download official paper failed: " + resp.statusCode());
         }
-        Files.createDirectories(PANEL_DIR);
-        Files.copy(self, PANEL_DIR.resolve("ex-plugin.bak"), StandardCopyOption.REPLACE_EXISTING);
-        Files.move(tmp, self, StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("[panel] ti done: plugin replaced with official latest EssentialsX ("
-                + self.getFileName() + "), core untouched, takes effect on next manual start");
+        Path jar = serverJar();
+        Path backup = ROOT.resolve(jar.getFileName() + ".bak");
+        Files.copy(jar, backup, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
+        System.out.println("[panel] ti done: official Paper 1.21.8 build " + latest
+                + " installed, backup at " + backup.getFileName()
+                + ", server keeps running, takes effect on next manual start");
     }
 
     private static String resolveLatestEssentialsUrl() {
@@ -605,16 +646,26 @@ public final class Panel {
         throw new IllegalStateException("plugin jar not found: " + code);
     }
 
-    // huanyuan: restore this ex plugin from the backup made by ti.
     private static void restoreBackup() throws Exception {
-        Path backup = PANEL_DIR.resolve("ex-plugin.bak");
-        if (!Files.exists(backup)) {
-            System.out.println("[panel] huanyuan: no plugin backup found");
+        if (isPluginJar()) {
+            Path backup = PANEL_DIR.resolve("ex-plugin.bak");
+            if (!Files.exists(backup)) {
+                System.out.println("[panel] huanyuan: no plugin backup found");
+                return;
+            }
+            Files.copy(backup, pluginJar(), StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[panel] huanyuan done: ex plugin restored, takes effect on next manual start");
             return;
         }
-        Path self = pluginJar();
-        Files.copy(backup, self, StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("[panel] huanyuan done: ex plugin restored, takes effect on next manual start");
+        Path jar = serverJar();
+        Path backup = ROOT.resolve(jar.getFileName() + ".bak");
+        if (!Files.exists(backup)) {
+            System.out.println("[panel] huanyuan: no backup found");
+            return;
+        }
+        Files.copy(backup, jar, StandardCopyOption.REPLACE_EXISTING);
+        System.out.println("[panel] huanyuan done: restored " + backup.getFileName()
+                + ", server keeps running, takes effect on next manual start");
     }
 
     // ---------- 123ff CF 隧道 ----------
