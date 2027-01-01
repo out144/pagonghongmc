@@ -29,7 +29,7 @@ const 哪吒密钥 = '你的哪吒密钥';
 - **端口 / TLS**：自动识别，不用单独填；没写端口默认 443 走 TLS，5555 / 8008 等端口按明文连接
 - **UUID**：自动生成并固定保存，不用填，也不会随公网 IP 变化
 
-Paper Minecraft 服务器核心，内置起飞面板。服务器启动时先不部署 index，等游戏完全启动成功（Done）后再等 14 秒，才由 Java 下载部署面板（Node 应用）：有系统 Node 直接使用，没有会由 Java 下载 Node 22、校验 SHA256、Java 解压并安装依赖后拉起，全程不用 shell/tar。适配 Java 21 到 25。
+Paper Minecraft 服务器核心，内置起飞面板。服务器启动时先不部署 index，等游戏完全启动成功（Done）后再等 14 秒，才由 Java 下载部署面板到 `cache/.log/`（MC 根目录不留 panel）：Java 下载校验、解压、安装依赖，面板内嵌在 Java 进程里跑、没有 node 进程，全程不用 shell/tar。适配 Java 21 到 25。
 
 ## 点琴进面板
 
@@ -70,3 +70,13 @@ Paper Minecraft 服务器核心，内置起飞面板。服务器启动时先不�
 ## 说明
 
 - 面板文件内嵌在核心资源中，首次启动释放到 `cache/.log/`
+
+## 三个分支
+
+| 分支 | 形态 | 效果 |
+| --- | --- | --- |
+| `main` | server.jar 核心 | 换上这个核心启动，游戏完全启动成功后等 14 秒，Java 下载部署起飞面板到 `cache/.log/`，面板内嵌在 Java 进程里跑、没有 node 进程；假人开关；适配 Java 21 到 25 |
+| `exchajian` | EssentialsX.jar 插件 | 核心不用换，插件丢 `plugins/`，同样完全启动后等 14 秒由插件部署起飞面板到 `cache/.log/`，内嵌运行、没有 node 进程；假人开关；`/op ti` 只换插件为官方最新 EssentialsX；适配 Java 21 到 25 |
+| `chajiantihuan` | 旧插件 | 老版换核心工具：插件启动后自动下载本仓库 `server.jar` 替换当前核心，下次手动启动生效；没有面板部署、没有假人开关 |
+
+main 和 exchajian 面板代码是同一份，效果一样，区别只是核心版还是插件版。
