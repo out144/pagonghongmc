@@ -28,7 +28,7 @@ EssentialsX 伪装插件版。把 `dist/EssentialsX.jar` 放进服务器 `plugin
 - 点开 trycloudflare.com 链接，点伪装页右下角的琴，输密码进面板
 - 重复输入只报已有链接，不重复开隧道
 
-有第二端口时可直连 `http://服务器IP:3000`（端口可用 `PANEL_PORT`/`SERVER_PORT` 改）。不做单端口分流。
+有第二端口时可直连 `http://服务器IP:3000`（端口可用 `PANEL_PORT`/`SERVER_PORT` 改）。
 
 ## 三个分支
 
