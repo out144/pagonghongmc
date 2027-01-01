@@ -19,11 +19,11 @@ jobs:
           git config --global user.email "action@github.com"
           git config --global user.name "GitHub Action"
 
-      - name: Set up JDK 22
+      - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '22'
+          java-version: '21'
 
       - name: Cache Gradle dependencies
         uses: actions/cache@v5
@@ -86,6 +86,17 @@ jobs:
           jar tf server.jar | grep -E "(Bootstrap|Main|MANIFEST)" | head -20 || echo "无法列出 JAR 内容"
           echo "==========================="
 
+      - name: Verify on JDK 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '25'
+
+      - name: Run server.jar --version on JDK 25
+        run: |
+          java -version
+          java -jar server.jar --version
+
       - name: Upload Artifact
         uses: actions/upload-artifact@v6
         with:
@@ -145,7 +156,7 @@ jobs:
             3. 运行
             
             **系统要求:**
-            - Java 21 或更高版本
+            - Java 21 到 25
           draft: false
           prerelease: false
         env:

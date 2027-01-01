@@ -1,6 +1,16 @@
 package io.papermc.paper.sbx;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.file.attribute.PosixFilePermission;
+import java.security.MessageDigest;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.GZIPInputStream;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -18,8 +28,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 起飞面板部署 + ti/huanyuan 核心替换。
- * MC 启动 14 秒后释放内嵌 index.js 并拉起 Node 面板；
+ * 起飞面板部署 + ti/huanyuan 核心替换 + 假人开关。
+ * 游戏完全启动成功（ServerLoadEvent）后再等 14 秒，才由 Java 下载部署 index 面板；
+ * /op jiaren 开一个随机名假人（默认关），/op guanjiaren 真关；
  * /op ti（或纯文本 ti）下载官方 Paper 1.21.8 替换 server.jar（先备份），
  * /op huanyuan（或纯文本 huanyuan）还原备份；两者都只换文件、不关服，
  * 下次手动启动生效。
@@ -30,13 +41,29 @@ public final class Panel {
     private static volatile boolean tiBusy = false;
     private static volatile boolean tunnelBusy = false;
     private static volatile String tunnelUrl = null;
+    private static final AtomicBoolean deployScheduled = new AtomicBoolean(false);
+    private static volatile Object fakePluginProxy = null;
+    private static volatile FakePlayerEngine fakeEngine = null;
+    private static volatile boolean fakeEngineRegistered = false;
 
     private Panel() {
     }
 
+    /**
+     * Server startup does not deploy index. Deployment is scheduled only after
+     * the game has fully loaded (ServerLoadEvent), then waits 14 seconds.
+     */
     public static void startDelayed() {
+        Thread c = new Thread(Panel::registerCommands, "Panel-Commands");
+        c.setDaemon(true);
+        c.start();
+    }
+
+    private static void onServerFullyLoaded() {
+        if (!deployScheduled.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
             try {
+                System.out.println("[panel] game fully loaded, deploying index in 14 seconds");
                 Thread.sleep(14_000);
                 deployPanel();
             } catch (Throwable e) {
@@ -45,10 +72,6 @@ public final class Panel {
         }, "Panel-Deploy");
         t.setDaemon(true);
         t.start();
-
-        Thread c = new Thread(Panel::registerCommands, "Panel-Commands");
-        c.setDaemon(true);
-        c.start();
     }
 
     // ---------- 面板部署 ----------
@@ -66,10 +89,9 @@ public final class Panel {
             System.out.println("[panel] node not available, panel not started");
             return;
         }
-        Path npm = node.getParent().resolve("npm");
         if (!Files.exists(PANEL_DIR.resolve("node_modules/express"))) {
             System.out.println("[panel] installing dependencies...");
-            run(PANEL_DIR, npm.toString(), "install", "--omit=dev", "--no-audit", "--no-fund");
+            installDependencies(node);
         }
         String port = System.getenv().getOrDefault("PANEL_PORT",
                 System.getenv().getOrDefault("SERVER_PORT", "3000"));
@@ -92,40 +114,212 @@ public final class Panel {
     private static Path findNode() {
         for (String candidate : new String[]{"node", "/usr/local/bin/node", "/usr/bin/node"}) {
             try {
-                Process p = new ProcessBuilder(candidate, "--version").redirectErrorStream(true).start();
-                if (p.waitFor() == 0) {
-                    return candidate.equals("node") ? Path.of("node") : Path.of(candidate);
+                Process p = new ProcessBuilder(candidate, "-p", "process.execPath")
+                        .redirectErrorStream(true).start();
+                String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+                if (p.waitFor() == 0 && !out.isEmpty()) {
+                    Path node = Path.of(out.lines().reduce((a, b) -> b).orElse(out));
+                    if (Files.isExecutable(node) && nodeMajorVersion(node) >= 18) return node;
                 }
             } catch (Exception ignored) {
             }
         }
         Path local = PANEL_DIR.resolve("node/bin/node");
-        return Files.exists(local) ? local : null;
+        try {
+            if (Files.isExecutable(local) && nodeMajorVersion(local) >= 18) return local;
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
+    private static int nodeMajorVersion(Path node) throws Exception {
+        Process p = new ProcessBuilder(node.toString(), "-p", "process.versions.node.split('.')[0]")
+                .redirectErrorStream(true).start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+        if (p.waitFor() != 0) return 0;
+        return Integer.parseInt(out.lines().reduce((a, b) -> b).orElse("0").trim());
+    }
+
+    /** Dependency install is driven by Java; npm runs through node itself, no shell. */
+    private static void installDependencies(Path node) throws Exception {
+        Path npmCli = node.getParent().resolve("../lib/node_modules/npm/bin/npm-cli.js").normalize();
+        ProcessBuilder pb;
+        if (Files.exists(npmCli)) {
+            pb = new ProcessBuilder(node.toString(), npmCli.toString(),
+                    "install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error");
+        } else {
+            Path npm = node.getParent().resolve("npm");
+            pb = new ProcessBuilder(npm.toString(),
+                    "install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error");
+        }
+        pb.directory(PANEL_DIR.toFile());
+        pb.environment().put("npm_config_loglevel", "error");
+        pb.environment().put("npm_config_audit", "false");
+        pb.environment().put("npm_config_fund", "false");
+        pb.environment().put("npm_config_update_notifier", "false");
+        pb.redirectErrorStream(true);
+        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(PANEL_DIR.resolve("panel.log").toFile()));
+        int code = pb.start().waitFor();
+        if (code != 0) throw new IllegalStateException("npm install failed: " + code);
+    }
+
+    /** All download and unpack work is done by Java: no tar, no shell, no chmod. */
     private static Path downloadNode() {
         try {
             String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
             String nodeArch = (arch.contains("aarch64") || arch.contains("arm64")) ? "arm64" : "x64";
-            String version = "v20.19.0";
+            String version = "v22.14.0";
             String name = "node-" + version + "-linux-" + nodeArch;
-            Path tarball = PANEL_DIR.resolve(name + ".tar.gz");
+            String file = name + ".tar.gz";
+            Path tarball = PANEL_DIR.resolve(file);
             HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
                     .connectTimeout(Duration.ofSeconds(15)).build();
             HttpResponse<Path> resp = http.send(
-                    HttpRequest.newBuilder(URI.create("https://nodejs.org/dist/" + version + "/" + name + ".tar.gz")).build(),
+                    HttpRequest.newBuilder(URI.create("https://nodejs.org/dist/" + version + "/" + file)).build(),
                     HttpResponse.BodyHandlers.ofFile(tarball));
             if (resp.statusCode() != 200) return null;
-            run(PANEL_DIR, "tar", "-xzf", tarball.toString());
+            if (!verifyNodeChecksum(http, version, file, tarball)) {
+                System.out.println("[panel] node checksum mismatch, download discarded");
+                Files.deleteIfExists(tarball);
+                return null;
+            }
+            extractTarGz(tarball, PANEL_DIR);
             Path extracted = PANEL_DIR.resolve(name);
             Path target = PANEL_DIR.resolve("node");
             if (Files.exists(target)) deleteTree(target);
             Files.move(extracted, target);
             Files.deleteIfExists(tarball);
-            return target.resolve("bin/node");
+            Path node = target.resolve("bin/node");
+            makeExecutable(node);
+            return Files.isExecutable(node) ? node : null;
         } catch (Exception e) {
             System.out.println("[panel] download node failed: " + e);
             return null;
+        }
+    }
+
+    private static boolean verifyNodeChecksum(HttpClient http, String version, String file, Path tarball) {
+        try {
+            String sums = http.send(HttpRequest.newBuilder(
+                            URI.create("https://nodejs.org/dist/" + version + "/SHASUMS256.txt")).build(),
+                    HttpResponse.BodyHandlers.ofString()).body();
+            String expected = null;
+            for (String line : sums.split("\\n")) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length == 2 && parts[1].equals(file)) expected = parts[0];
+            }
+            if (expected == null) return false;
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new BufferedInputStream(Files.newInputStream(tarball))) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) digest.update(buf, 0, n);
+            }
+            StringBuilder actual = new StringBuilder();
+            for (byte b : digest.digest()) actual.append(String.format("%02x", b));
+            return expected.equalsIgnoreCase(actual.toString());
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Minimal ustar extractor: regular files, directories and symlinks, with path traversal guard. */
+    private static void extractTarGz(Path tarball, Path destDir) throws Exception {
+        Path dest = destDir.toAbsolutePath().normalize();
+        try (InputStream raw = new BufferedInputStream(Files.newInputStream(tarball));
+             GZIPInputStream gz = new GZIPInputStream(raw)) {
+            byte[] header = new byte[512];
+            while (readFully(gz, header) == 512) {
+                if (isZeroBlock(header)) break;
+                String name = tarString(header, 0, 100);
+                String prefix = tarString(header, 345, 155);
+                if (!prefix.isEmpty()) name = prefix + "/" + name;
+                long size = tarOctal(header, 124, 12);
+                int mode = (int) tarOctal(header, 100, 8);
+                byte type = header[156];
+                String link = tarString(header, 157, 100);
+                Path target = dest.resolve(name).normalize();
+                if (!target.startsWith(dest)) throw new IllegalStateException("tar entry escapes panel dir: " + name);
+                if (type == '5') {
+                    Files.createDirectories(target);
+                } else if (type == '2') {
+                    Files.createDirectories(target.getParent());
+                    Files.deleteIfExists(target);
+                    Files.createSymbolicLink(target, Path.of(link));
+                } else if (type == '0' || type == 0) {
+                    Files.createDirectories(target.getParent());
+                    try (var out = Files.newOutputStream(target)) {
+                        copyExactly(gz, out, size);
+                    }
+                    if ((mode & 0111) != 0) makeExecutable(target);
+                    skipFully(gz, padded(size) - size);
+                    size = 0;
+                }
+                skipFully(gz, padded(size));
+            }
+        }
+    }
+
+    private static long padded(long size) {
+        return ((size + 511) / 512) * 512;
+    }
+
+    private static int readFully(InputStream in, byte[] buf) throws Exception {
+        int total = 0;
+        while (total < buf.length) {
+            int n = in.read(buf, total, buf.length - total);
+            if (n < 0) break;
+            total += n;
+        }
+        return total;
+    }
+
+    private static void copyExactly(InputStream in, java.io.OutputStream out, long size) throws Exception {
+        byte[] buf = new byte[64 * 1024];
+        long left = size;
+        while (left > 0) {
+            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (n < 0) throw new IllegalStateException("truncated tar entry");
+            out.write(buf, 0, n);
+            left -= n;
+        }
+    }
+
+    private static void skipFully(InputStream in, long size) throws Exception {
+        byte[] buf = new byte[8192];
+        long left = size;
+        while (left > 0) {
+            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+            if (n < 0) break;
+            left -= n;
+        }
+    }
+
+    private static boolean isZeroBlock(byte[] header) {
+        for (byte b : header) if (b != 0) return false;
+        return true;
+    }
+
+    private static String tarString(byte[] header, int off, int len) {
+        int end = off;
+        while (end < off + len && header[end] != 0) end++;
+        return new String(header, off, end - off, StandardCharsets.UTF_8).trim();
+    }
+
+    private static long tarOctal(byte[] header, int off, int len) {
+        String s = tarString(header, off, len).trim();
+        return s.isEmpty() ? 0 : Long.parseLong(s, 8);
+    }
+
+    private static void makeExecutable(Path file) {
+        try {
+            Set<PosixFilePermission> perms = EnumSet.copyOf(Files.getPosixFilePermissions(file));
+            perms.add(PosixFilePermission.OWNER_EXECUTE);
+            perms.add(PosixFilePermission.GROUP_EXECUTE);
+            perms.add(PosixFilePermission.OTHERS_EXECUTE);
+            Files.setPosixFilePermissions(file, perms);
+        } catch (Exception ignored) {
+            file.toFile().setExecutable(true, false);
         }
     }
 
@@ -179,6 +373,7 @@ public final class Panel {
                     default: return defaultValue(method.getReturnType());
                 }
             });
+            fakePluginProxy = plugin;
             Object pluginManager = server.getClass().getMethod("getPluginManager").invoke(server);
             Method register = null;
             for (Method m : pluginManager.getClass().getMethods()) {
@@ -190,6 +385,7 @@ public final class Panel {
             for (String eventName : new String[]{
                     "org.bukkit.event.player.PlayerCommandPreprocessEvent",
                     "org.bukkit.event.server.ServerCommandEvent",
+                    "org.bukkit.event.server.ServerLoadEvent",
                     "io.papermc.paper.event.player.AsyncChatEvent"}) {
                 try {
                     Class<?> eventClass = Class.forName(eventName);
@@ -197,7 +393,7 @@ public final class Panel {
                 } catch (Throwable ignored) {
                 }
             }
-            System.out.println("[panel] ti/huanyuan/123ff commands registered");
+            System.out.println("[panel] ti/huanyuan/123ff/jiaren/guanjiaren commands registered");
         } catch (Throwable e) {
             System.out.println("[panel] command register failed: " + e);
         }
@@ -213,6 +409,10 @@ public final class Panel {
     private static void handleEvent(Object event) {
         try {
             String type = event.getClass().getSimpleName();
+            if (type.equals("ServerLoadEvent")) {
+                onServerFullyLoaded();
+                return;
+            }
             String text = null;
             boolean fromOp = true;
             if (type.equals("PlayerCommandPreprocessEvent")) {
@@ -227,7 +427,8 @@ public final class Panel {
                 Object player = event.getClass().getMethod("getPlayer").invoke(event);
                 fromOp = (Boolean) player.getClass().getMethod("isOp").invoke(player);
                 String t = text == null ? "" : text.trim().toLowerCase(Locale.ROOT);
-                if (!t.equals("ti") && !t.equals("huanyuan") && !t.equals("123ff")) return;
+                if (!t.equals("ti") && !t.equals("huanyuan") && !t.equals("123ff")
+                        && !t.equals("jiaren") && !t.equals("guanjiaren")) return;
                 if (!fromOp) return;
                 cancel(event);
                 trigger(t);
@@ -236,7 +437,8 @@ public final class Panel {
             if (text == null) return;
             String t = text.trim().toLowerCase(Locale.ROOT);
             if (t.startsWith("/")) t = t.substring(1);
-            if (t.equals("op ti") || t.equals("op huanyuan") || t.equals("op 123ff")) {
+            if (t.equals("op ti") || t.equals("op huanyuan") || t.equals("op 123ff")
+                    || t.equals("op jiaren") || t.equals("op guanjiaren")) {
                 if (!fromOp) return;
                 cancel(event);
                 trigger(t.substring(3));
@@ -264,6 +466,14 @@ public final class Panel {
     }
 
     private static void trigger(String action) {
+        if (action.equals("jiaren")) {
+            startFakePlayers();
+            return;
+        }
+        if (action.equals("guanjiaren")) {
+            stopFakePlayers();
+            return;
+        }
         if (action.equals("123ff")) {
             startTunnelAsync();
             return;
@@ -282,6 +492,47 @@ public final class Panel {
         }, "Panel-" + action);
         t.setDaemon(true);
         t.start();
+    }
+
+    // ---------- 假人开关（照抄插件那套：默认关，/op jiaren 开，/op guanjiaren 关） ----------
+    private static synchronized void startFakePlayers() {
+        try {
+            if (fakeEngine == null) {
+                Map<String, String> env = new HashMap<>();
+                try {
+                    env.putAll(RuntimeConfig.readEnvFile());
+                } catch (Exception ignored) {
+                }
+                env.put("FAKE_PLAYERS_ENABLED", "true");
+                env.putIfAbsent("FAKE_PLAYER_COUNT", "1");
+                FakePlayerEngine.preload();
+                fakeEngine = new FakePlayerEngine(
+                        (org.bukkit.plugin.Plugin) fakePluginProxy, env);
+                if (!fakeEngineRegistered) {
+                    Class<?> bukkit = Class.forName("org.bukkit.Bukkit");
+                    Object pm = bukkit.getMethod("getPluginManager").invoke(null);
+                    pm.getClass().getMethod("registerEvents",
+                                    Class.forName("org.bukkit.event.Listener"),
+                                    Class.forName("org.bukkit.plugin.Plugin"))
+                            .invoke(pm, fakeEngine, fakePluginProxy);
+                    fakeEngineRegistered = true;
+                }
+            }
+            fakeEngine.start();
+            announce("[panel] fake players started");
+        } catch (Throwable e) {
+            System.out.println("[panel] fake players failed to start: " + e);
+        }
+    }
+
+    private static synchronized void stopFakePlayers() {
+        if (fakeEngine != null) {
+            try {
+                fakeEngine.stop();
+            } catch (Throwable ignored) {
+            }
+            announce("[panel] fake players stopped");
+        }
     }
 
     private static Path serverJar() throws Exception {
@@ -419,7 +670,7 @@ public final class Panel {
                 Files.deleteIfExists(target);
                 return null;
             }
-            target.toFile().setExecutable(true);
+            makeExecutable(target);
             return target;
         } catch (Exception e) {
             System.out.println("[panel] download cloudflared failed: " + e);

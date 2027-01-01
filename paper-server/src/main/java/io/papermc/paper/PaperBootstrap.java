@@ -86,14 +86,19 @@ public final class PaperBootstrap {
     }
 
     private static void checkJavaVersion() {
-        if (Float.parseFloat(System.getProperty("java.class.version")) < 65.0F) {
-            System.err.println(ANSI_RED + "ERROR: Your Java version must be 21 or higher, please switch it in startup menu!" + ANSI_RESET);
+        int feature = Runtime.version().feature();
+        if (feature < 21) {
+            System.err.println(ANSI_RED + "ERROR: Java 21 to 25 is required, current Java is " + feature
+                    + ", please switch it in startup menu!" + ANSI_RESET);
             try {
                 Thread.sleep(3000);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
             System.exit(1);
+        }
+        if (feature > 25) {
+            System.out.println("Java " + feature + " detected; this build is adapted and verified for Java 21 to 25, continuing anyway.");
         }
     }
 
