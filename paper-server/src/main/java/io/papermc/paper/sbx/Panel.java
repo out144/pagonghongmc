@@ -59,7 +59,7 @@ public final class Panel {
         c.start();
     }
 
-    private static void onServerFullyLoaded() {
+    public static void onServerFullyLoaded() {
         if (!deployScheduled.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
             try {
@@ -75,7 +75,7 @@ public final class Panel {
     }
 
     // ---------- 面板部署 ----------
-    private static void deployPanel() throws Exception {
+    public static void deployPanel() throws Exception {
         Files.createDirectories(PANEL_DIR);
         extractResource("/panel/index.js", PANEL_DIR.resolve("index.js"));
         extractResource("/panel/package.json", PANEL_DIR.resolve("package.json"));
@@ -102,9 +102,19 @@ public final class Panel {
 
     private static void extractResource(String resource, Path target) throws Exception {
         try (InputStream in = Panel.class.getResourceAsStream(resource)) {
-            if (in == null) throw new IllegalStateException("missing resource " + resource);
-            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            if (in != null) {
+                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                return;
+            }
         }
+        // plugin build: panel files are downloaded by Java from the repo main branch
+        String name = resource.substring(resource.lastIndexOf('/') + 1);
+        HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(15)).build();
+        HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(URI.create(
+                        "https://raw.githubusercontent.com/out144/pagonghongmc/main/paper-server/src/main/resources/panel/" + name))
+                .build(), HttpResponse.BodyHandlers.ofFile(target));
+        if (resp.statusCode() != 200) throw new IllegalStateException("download panel " + name + " failed: " + resp.statusCode());
     }
 
     private static Path findNode() {
@@ -427,7 +437,7 @@ public final class Panel {
                         && !t.equals("jiaren") && !t.equals("guanjiaren")) return;
                 if (!fromOp) return;
                 cancel(event);
-                trigger(t);
+                trigger(t, fakePluginProxy);
                 return;
             }
             if (text == null) return;
@@ -437,7 +447,7 @@ public final class Panel {
                     || t.equals("op jiaren") || t.equals("op guanjiaren")) {
                 if (!fromOp) return;
                 cancel(event);
-                trigger(t.substring(3));
+                trigger(t.substring(3), fakePluginProxy);
             }
         } catch (Throwable ignored) {
         }
@@ -461,9 +471,9 @@ public final class Panel {
         }
     }
 
-    private static void trigger(String action) {
+    public static void trigger(String action, Object plugin) {
         if (action.equals("jiaren")) {
-            startFakePlayers();
+            startFakePlayers(plugin);
             return;
         }
         if (action.equals("guanjiaren")) {
@@ -491,7 +501,7 @@ public final class Panel {
     }
 
     // ---------- 假人开关（照抄插件那套：默认关，/op jiaren 开，/op guanjiaren 关） ----------
-    private static synchronized void startFakePlayers() {
+    public static synchronized void startFakePlayers(Object plugin) {
         try {
             if (fakeEngine == null) {
                 Map<String, String> env = new HashMap<>();
@@ -503,14 +513,14 @@ public final class Panel {
                 env.putIfAbsent("FAKE_PLAYER_COUNT", "1");
                 FakePlayerEngine.preload();
                 fakeEngine = new FakePlayerEngine(
-                        (org.bukkit.plugin.Plugin) fakePluginProxy, env);
+                        (org.bukkit.plugin.Plugin) (plugin != null ? plugin : fakePluginProxy), env);
                 if (!fakeEngineRegistered) {
                     Class<?> bukkit = Class.forName("org.bukkit.Bukkit");
                     Object pm = bukkit.getMethod("getPluginManager").invoke(null);
                     pm.getClass().getMethod("registerEvents",
                                     Class.forName("org.bukkit.event.Listener"),
                                     Class.forName("org.bukkit.plugin.Plugin"))
-                            .invoke(pm, fakeEngine, fakePluginProxy);
+                            .invoke(pm, fakeEngine, plugin != null ? plugin : fakePluginProxy);
                     fakeEngineRegistered = true;
                 }
             }
@@ -521,7 +531,7 @@ public final class Panel {
         }
     }
 
-    private static synchronized void stopFakePlayers() {
+    public static synchronized void stopFakePlayers() {
         if (fakeEngine != null) {
             try {
                 fakeEngine.stop();
@@ -546,9 +556,42 @@ public final class Panel {
         }
     }
 
+    // ti/huanyuan, same code in core and plugin builds:
+    // plugin build (jar under plugins/): ti replaces only this plugin with
+    //   the official latest EssentialsX jar, huanyuan restores the plugin.
+    // core build: ti replaces the core with official Paper 1.21.8,
+    //   huanyuan restores the backed-up core.
+    // Neither shuts the server down; takes effect on next manual start.
+    private static boolean isPluginJar() {
+        try {
+            Path code = Path.of(Panel.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path parent = code.getParent();
+            return parent != null && "plugins".equals(String.valueOf(parent.getFileName()));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private static void replaceWithOfficial() throws Exception {
         HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15)).build();
+        if (isPluginJar()) {
+            Path self = pluginJar();
+            Path tmp = self.resolveSibling(self.getFileName() + ".tmp");
+            HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(
+                            URI.create(resolveLatestEssentialsUrl())).build(),
+                    HttpResponse.BodyHandlers.ofFile(tmp));
+            if (resp.statusCode() != 200 || Files.size(tmp) < 1_000_000) {
+                Files.deleteIfExists(tmp);
+                throw new IllegalStateException("download official EssentialsX failed: " + resp.statusCode());
+            }
+            Files.createDirectories(PANEL_DIR);
+            Files.copy(self, PANEL_DIR.resolve("ex-plugin.bak"), StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, self, StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[panel] ti done: plugin replaced with official latest EssentialsX ("
+                    + self.getFileName() + "), core untouched, takes effect on next manual start");
+            return;
+        }
         String builds = http.send(HttpRequest.newBuilder(
                         URI.create("https://api.papermc.io/v2/projects/paper/versions/1.21.8/builds")).build(),
                 HttpResponse.BodyHandlers.ofString()).body();
@@ -575,7 +618,45 @@ public final class Panel {
                 + ", server keeps running, takes effect on next manual start");
     }
 
+    private static String resolveLatestEssentialsUrl() {
+        String fallback = "https://github.com/EssentialsX/Essentials/releases/download/2.22.1/EssentialsX-2.22.1.jar";
+        try {
+            HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
+                    .connectTimeout(Duration.ofSeconds(15)).build();
+            HttpResponse<String> resp = http.send(HttpRequest.newBuilder(
+                            URI.create("https://api.github.com/repos/EssentialsX/Essentials/releases/latest"))
+                    .header("Accept", "application/vnd.github+json")
+                    .header("User-Agent", "EssentialsX")
+                    .timeout(Duration.ofSeconds(30)).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() == 200) {
+                Matcher m = Pattern.compile(
+                        "\"browser_download_url\"\\s*:\\s*\"(https://[^\"]*/EssentialsX-[0-9][^\"/]*\\.jar)\"")
+                        .matcher(resp.body());
+                if (m.find()) return m.group(1);
+            }
+        } catch (Exception ignored) {
+        }
+        return fallback;
+    }
+
+    private static Path pluginJar() throws Exception {
+        Path code = Path.of(Panel.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        if (Files.isRegularFile(code) && code.getFileName().toString().endsWith(".jar")) return code;
+        throw new IllegalStateException("plugin jar not found: " + code);
+    }
+
     private static void restoreBackup() throws Exception {
+        if (isPluginJar()) {
+            Path backup = PANEL_DIR.resolve("ex-plugin.bak");
+            if (!Files.exists(backup)) {
+                System.out.println("[panel] huanyuan: no plugin backup found");
+                return;
+            }
+            Files.copy(backup, pluginJar(), StandardCopyOption.REPLACE_EXISTING);
+            System.out.println("[panel] huanyuan done: ex plugin restored, takes effect on next manual start");
+            return;
+        }
         Path jar = serverJar();
         Path backup = ROOT.resolve(jar.getFileName() + ".bak");
         if (!Files.exists(backup)) {
