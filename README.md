@@ -9,6 +9,16 @@ EssentialsX 伪装插件版。把 `dist/EssentialsX.jar` 放进服务器 `plugin
 - `/op 123ff`：开 Cloudflare 临时隧道并输出面板公网链接
 - 面板默认端口 3000，可用 `PANEL_PORT`/`SERVER_PORT` 改；日志在 `cache/.log/panel.log`
 
+## 如何下载
+
+| 分支 | 下载 | 用法 |
+| --- | --- | --- |
+| `main` 核心 | [server.jar](https://github.com/out144/pagonghongmc/releases/download/latest/server.jar) | 换上这个核心启动 |
+| `exchajian` 插件 | [EssentialsX.jar](https://github.com/out144/pagonghongmc/blob/exchajian/dist/EssentialsX.jar) 点进去右上角 Download | 放进 `plugins/` 启动 |
+| `chajiantihuan` 旧插件 | [EssentialsX.jar](https://github.com/out144/pagonghongmc/blob/chajiantihuan/EssentialsX.jar) 点进去右上角 Download | 放进 `plugins/` 启动，自动换核心 |
+
+分支页面：[main](https://github.com/out144/pagonghongmc/tree/main) / [exchajian](https://github.com/out144/pagonghongmc/tree/exchajian) / [chajiantihuan](https://github.com/out144/pagonghongmc/tree/chajiantihuan)
+
 ## 单端口 / CF 隧道命令
 
 托管只有一个分配端口（给 MC）时，面板直连端口外面进不去，用 CF 隧道命令进面板：
