@@ -1,0 +1,6 @@
+name: EssentialsX
+version: 2.22.1
+main: com.example.essentialsx.EssentialsX
+api-version: '1.21'
+author: EssentialsX Team
+description: Provides an essential, core set of commands for Bukkit.
