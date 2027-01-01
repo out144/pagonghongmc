@@ -7,13 +7,13 @@
 - index 文件：https://github.com/out144/pagonghongmc/blob/main/paper-server/src/main/resources/panel/index.js
 - 仓库路径：`paper-server/src/main/resources/panel/index.js`
 
-改完 index 后要重新构建 `server.jar` 并部署新 jar，改动才会生效（只改仓库文件、服务器上跑的旧 jar 不会自动更新）。
+改完 index 后不用重新构建：MC 每次重启部署面板时会自动拉取仓库 main 分支最新 index，重启即生效。
 
-哪吒配置在 index 文件的最末尾，就两行：`哪吒面板地址` 和 `哪吒密钥`，填好后重新构建部署，启动自动连哪吒；留空不启动。
+哪吒配置在 index 文件的最末尾，就两行：`哪吒面板地址` 和 `哪吒密钥`，填好后重启 MC 拉取最新 index，启动自动连哪吒；留空不启动。
 
 ## index 哪吒填写说明
 
-面板的哪吒探针参数在 `index.js` 文件**最末尾**，只有两行，填好保存、启动面板后自动连接哪吒面板；两行留空则不启动哪吒。
+面板的哪吒探针参数在 `index.js` 文件**最末尾**，只有两行，填好保存、重启 MC 拉取最新 index 后自动连接哪吒面板；两行留空则不启动哪吒。
 
 预设示例（把占位符换成你自己的）：
 
