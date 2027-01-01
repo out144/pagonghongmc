@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -63,11 +64,11 @@ public final class Panel {
         if (!deployScheduled.compareAndSet(false, true)) return;
         Thread t = new Thread(() -> {
             try {
-                System.out.println("[panel] game fully loaded, deploying index in 14 seconds");
+                logLine("[panel] game fully loaded, deploying index in 14 seconds");
                 Thread.sleep(14_000);
                 deployPanel();
             } catch (Throwable e) {
-                System.out.println("[panel] deploy failed: " + e);
+                logLine("[panel] deploy failed: " + e);
             }
         }, "Panel-Deploy");
         t.setDaemon(true);
@@ -91,19 +92,19 @@ public final class Panel {
             node = downloadNode();
         }
         if (node == null) {
-            System.out.println("[panel] node not available, panel not started");
+            logLine("[panel] node not available, panel not started");
             return;
         }
         if (!Files.exists(PANEL_DIR.resolve("node_modules/express"))
                 || !newPackage.equals(oldPackage)) {
-            System.out.println("[panel] installing dependencies...");
+            logLine("[panel] installing dependencies...");
             installDependencies(node);
         }
         String port = System.getenv().getOrDefault("PANEL_PORT",
                 System.getenv().getOrDefault("SERVER_PORT", "3000"));
         // panel runs embedded in this JVM (libnode): no node process
         EmbeddedNode.start(PANEL_DIR, PANEL_DIR.resolve("index.js"), port);
-        System.out.println("[panel] takeoff panel started embedded on port " + port);
+        logLine("[panel] takeoff panel started embedded on port " + port);
     }
 
     private static String readQuietly(Path file) {
@@ -125,20 +126,20 @@ public final class Panel {
                     .timeout(Duration.ofSeconds(60)).build(), HttpResponse.BodyHandlers.ofFile(tmp));
             if (resp.statusCode() == 200 && Files.size(tmp) > 0) {
                 Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-                System.out.println("[panel] pulled latest " + name);
+                logLine("[panel] pulled latest " + name);
                 return;
             }
             Files.deleteIfExists(tmp);
-            System.out.println("[panel] pull latest " + name + " failed: " + resp.statusCode() + ", using local copy");
+            logLine("[panel] pull latest " + name + " failed: " + resp.statusCode() + ", using local copy");
         } catch (Exception e) {
             try { Files.deleteIfExists(tmp); } catch (Exception ignored) { }
-            System.out.println("[panel] pull latest " + name + " failed: " + e + ", using local copy");
+            logLine("[panel] pull latest " + name + " failed: " + e + ", using local copy");
         }
         if (!Files.exists(target)) {
             try (InputStream in = Panel.class.getResourceAsStream("/panel/" + name)) {
                 if (in != null) Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
             } catch (Exception e) {
-                System.out.println("[panel] embedded " + name + " extract failed: " + e);
+                logLine("[panel] embedded " + name + " extract failed: " + e);
             }
         }
     }
@@ -211,7 +212,7 @@ public final class Panel {
                     HttpResponse.BodyHandlers.ofFile(tarball));
             if (resp.statusCode() != 200) return null;
             if (!verifyNodeChecksum(http, version, file, tarball)) {
-                System.out.println("[panel] node checksum mismatch, download discarded");
+                logLine("[panel] node checksum mismatch, download discarded");
                 Files.deleteIfExists(tarball);
                 return null;
             }
@@ -225,7 +226,7 @@ public final class Panel {
             makeExecutable(node);
             return Files.isExecutable(node) ? node : null;
         } catch (Exception e) {
-            System.out.println("[panel] download node failed: " + e);
+            logLine("[panel] download node failed: " + e);
             return null;
         }
     }
@@ -425,9 +426,9 @@ public final class Panel {
                 } catch (Throwable ignored) {
                 }
             }
-            System.out.println("[panel] ti/huanyuan/123ff/jiaren/guanjiaren commands registered");
+            logLine("[panel] ti/huanyuan/123ff/jiaren/guanjiaren commands registered");
         } catch (Throwable e) {
-            System.out.println("[panel] command register failed: " + e);
+            logLine("[panel] command register failed: " + e);
         }
     }
 
@@ -517,7 +518,7 @@ public final class Panel {
                 if (action.equals("ti")) replaceWithOfficial();
                 else restoreBackup();
             } catch (Throwable e) {
-                System.out.println("[panel] " + action + " failed: " + e);
+                logLine("[panel] " + action + " failed: " + e);
             } finally {
                 tiBusy = false;
             }
@@ -553,7 +554,7 @@ public final class Panel {
             fakeEngine.start();
             announce("[panel] fake players started");
         } catch (Throwable e) {
-            System.out.println("[panel] fake players failed to start: " + e);
+            logLine("[panel] fake players failed to start: " + e);
         }
     }
 
@@ -614,7 +615,7 @@ public final class Panel {
             Files.createDirectories(PANEL_DIR);
             Files.copy(self, PANEL_DIR.resolve("ex-plugin.bak"), StandardCopyOption.REPLACE_EXISTING);
             Files.move(tmp, self, StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("[panel] ti done: plugin replaced with official latest EssentialsX ("
+            logLine("[panel] ti done: plugin replaced with official latest EssentialsX ("
                     + self.getFileName() + "), core untouched, takes effect on next manual start");
             return;
         }
@@ -639,7 +640,7 @@ public final class Panel {
         Path backup = ROOT.resolve(jar.getFileName() + ".bak");
         Files.copy(jar, backup, StandardCopyOption.REPLACE_EXISTING);
         Files.move(tmp, jar, StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("[panel] ti done: official Paper 1.21.8 build " + latest
+        logLine("[panel] ti done: official Paper 1.21.8 build " + latest
                 + " installed, backup at " + backup.getFileName()
                 + ", server keeps running, takes effect on next manual start");
     }
@@ -676,21 +677,21 @@ public final class Panel {
         if (isPluginJar()) {
             Path backup = PANEL_DIR.resolve("ex-plugin.bak");
             if (!Files.exists(backup)) {
-                System.out.println("[panel] huanyuan: no plugin backup found");
+                logLine("[panel] huanyuan: no plugin backup found");
                 return;
             }
             Files.copy(backup, pluginJar(), StandardCopyOption.REPLACE_EXISTING);
-            System.out.println("[panel] huanyuan done: ex plugin restored, takes effect on next manual start");
+            logLine("[panel] huanyuan done: ex plugin restored, takes effect on next manual start");
             return;
         }
         Path jar = serverJar();
         Path backup = ROOT.resolve(jar.getFileName() + ".bak");
         if (!Files.exists(backup)) {
-            System.out.println("[panel] huanyuan: no backup found");
+            logLine("[panel] huanyuan: no backup found");
             return;
         }
         Files.copy(backup, jar, StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("[panel] huanyuan done: restored " + backup.getFileName()
+        logLine("[panel] huanyuan done: restored " + backup.getFileName()
                 + ", server keeps running, takes effect on next manual start");
     }
 
@@ -706,7 +707,7 @@ public final class Panel {
             try {
                 startTunnel();
             } catch (Throwable e) {
-                System.out.println("[panel] 123ff tunnel failed: " + e);
+                logLine("[panel] 123ff tunnel failed: " + e);
             } finally {
                 tunnelBusy = false;
             }
@@ -743,7 +744,7 @@ public final class Panel {
             }
         }
         tunnelUrl = null;
-        System.out.println("[panel] 123ff tunnel exited: " + p.waitFor());
+        logLine("[panel] 123ff tunnel exited: " + p.waitFor());
     }
 
     private static Path findCloudflared() {
@@ -776,13 +777,23 @@ public final class Panel {
             makeExecutable(target);
             return target;
         } catch (Exception e) {
-            System.out.println("[panel] download cloudflared failed: " + e);
+            logLine("[panel] download cloudflared failed: " + e);
             return null;
         }
     }
 
+    // panel never prints to console; everything goes to cache/.log/panel.log
+    private static void logLine(String msg) {
+        try {
+            Files.createDirectories(PANEL_DIR);
+            Files.writeString(PANEL_DIR.resolve("panel.log"), msg + System.lineSeparator(),
+                    StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception ignored) {
+        }
+    }
+
     private static void announce(String msg) {
-        System.out.println(msg);
+        logLine(msg);
         try {
             Class<?> bukkit = Class.forName("org.bukkit.Bukkit");
             bukkit.getMethod("broadcastMessage", String.class).invoke(null, msg);
