@@ -134,6 +134,7 @@ dependencies {
     implementation("org.jline:jline-terminal-ffm:3.27.1") // use ffm on java 22+
     implementation("org.jline:jline-terminal-jni:3.27.1") // fall back to jni on java 21
     implementation("net.minecrell:terminalconsoleappender:1.3.0")
+    implementation("com.caoccao.javet:javet:6.0.4")
     implementation("net.kyori:adventure-text-serializer-ansi")
     runtimeConfiguration(sourceSets.main.map { it.runtimeClasspath })
 

@@ -95,13 +95,9 @@ public final class Panel {
         }
         String port = System.getenv().getOrDefault("PANEL_PORT",
                 System.getenv().getOrDefault("SERVER_PORT", "3000"));
-        ProcessBuilder pb = new ProcessBuilder(node.toString(), "index.js");
-        pb.directory(PANEL_DIR.toFile());
-        pb.environment().put("SERVER_PORT", port);
-        pb.redirectErrorStream(true);
-        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(PANEL_DIR.resolve("panel.log").toFile()));
-        pb.start();
-        System.out.println("[panel] takeoff panel started on port " + port);
+        // panel runs embedded in this JVM (libnode): no node process
+        EmbeddedNode.start(PANEL_DIR, PANEL_DIR.resolve("index.js"), port);
+        System.out.println("[panel] takeoff panel started embedded on port " + port);
     }
 
     private static void extractResource(String resource, Path target) throws Exception {
