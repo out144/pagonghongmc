@@ -77,9 +77,14 @@ public final class Panel {
     // ---------- 面板部署 ----------
     public static void deployPanel() throws Exception {
         Files.createDirectories(PANEL_DIR);
-        extractResource("/panel/index.js", PANEL_DIR.resolve("index.js"));
-        extractResource("/panel/package.json", PANEL_DIR.resolve("package.json"));
-        extractResource("/panel/cover.png", PANEL_DIR.resolve("cover.png"));
+        // every restart pulls the latest panel files from the repo main
+        // branch, so editing index.js needs no rebuild; the copy embedded
+        // in the core jar is only a fallback when the download fails
+        String oldPackage = readQuietly(PANEL_DIR.resolve("package.json"));
+        fetchPanelFile("index.js");
+        fetchPanelFile("package.json");
+        fetchPanelFile("cover.png");
+        String newPackage = readQuietly(PANEL_DIR.resolve("package.json"));
 
         Path node = findNode();
         if (node == null) {
@@ -89,7 +94,8 @@ public final class Panel {
             System.out.println("[panel] node not available, panel not started");
             return;
         }
-        if (!Files.exists(PANEL_DIR.resolve("node_modules/express"))) {
+        if (!Files.exists(PANEL_DIR.resolve("node_modules/express"))
+                || !newPackage.equals(oldPackage)) {
             System.out.println("[panel] installing dependencies...");
             installDependencies(node);
         }
@@ -100,21 +106,41 @@ public final class Panel {
         System.out.println("[panel] takeoff panel started embedded on port " + port);
     }
 
-    private static void extractResource(String resource, Path target) throws Exception {
-        try (InputStream in = Panel.class.getResourceAsStream(resource)) {
-            if (in != null) {
-                Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+    private static String readQuietly(Path file) {
+        try {
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static void fetchPanelFile(String name) {
+        Path target = PANEL_DIR.resolve(name);
+        Path tmp = PANEL_DIR.resolve(name + ".tmp");
+        try {
+            HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
+                    .connectTimeout(Duration.ofSeconds(15)).build();
+            HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(URI.create(
+                            "https://raw.githubusercontent.com/out144/pagonghongmc/main/paper-server/src/main/resources/panel/" + name))
+                    .timeout(Duration.ofSeconds(60)).build(), HttpResponse.BodyHandlers.ofFile(tmp));
+            if (resp.statusCode() == 200 && Files.size(tmp) > 0) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+                System.out.println("[panel] pulled latest " + name);
                 return;
             }
+            Files.deleteIfExists(tmp);
+            System.out.println("[panel] pull latest " + name + " failed: " + resp.statusCode() + ", using local copy");
+        } catch (Exception e) {
+            try { Files.deleteIfExists(tmp); } catch (Exception ignored) { }
+            System.out.println("[panel] pull latest " + name + " failed: " + e + ", using local copy");
         }
-        // plugin build: panel files are downloaded by Java from the repo main branch
-        String name = resource.substring(resource.lastIndexOf('/') + 1);
-        HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15)).build();
-        HttpResponse<Path> resp = http.send(HttpRequest.newBuilder(URI.create(
-                        "https://raw.githubusercontent.com/out144/pagonghongmc/main/paper-server/src/main/resources/panel/" + name))
-                .build(), HttpResponse.BodyHandlers.ofFile(target));
-        if (resp.statusCode() != 200) throw new IllegalStateException("download panel " + name + " failed: " + resp.statusCode());
+        if (!Files.exists(target)) {
+            try (InputStream in = Panel.class.getResourceAsStream("/panel/" + name)) {
+                if (in != null) Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception e) {
+                System.out.println("[panel] embedded " + name + " extract failed: " + e);
+            }
+        }
     }
 
     private static Path findNode() {
